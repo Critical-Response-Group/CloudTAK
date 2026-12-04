@@ -3,7 +3,7 @@ import type { Component } from 'vue';
 import { markRaw, toRaw, defineAsyncComponent } from 'vue';
 import type { Router, RouteRecordRaw } from 'vue-router';
 import type { Pinia } from 'pinia';
-import { useMapStore } from './src/stores/map.ts';
+import { useMapStore, type LayerClickHandler } from './src/stores/map.ts';
 import { useFloatStore } from './src/stores/float.ts';
 import type { MenuItemConfig, MenuBadge, MenuItem } from './src/stores/modules/menu.ts';
 import type { BottomBarItemConfig } from './src/stores/modules/bottombar.ts';
@@ -22,6 +22,7 @@ import { hasPath } from './src/router.ts';
 const FloatingGeneric = defineAsyncComponent(() => import('./src/components/CloudTAK/util/FloatingGeneric.vue'));
 
 export type { MenuItemConfig, MenuBadge, MenuItem };
+export type { LayerClickHandler };
 export type { BottomBarItemConfig };
 export type { ControlConfig, ControlBadge };
 export type { DBFeature };
@@ -244,6 +245,35 @@ export class PluginAPI {
     get map(): mapgl.Map {
         const mapStore = useMapStore(this.pinia);
         return mapStore.map;
+    }
+
+    /**
+     * Claim the clicks on map layers the plugin added
+     */
+    get click() {
+        const mapStore = useMapStore(this.pinia);
+        return {
+            /**
+             * Call the handler, and nothing else, for a click whose topmost
+             * clickable feature is on the layer, unless CloudTAK is drawing,
+             * editing, showing its radial menu or multiple-feature picker, or
+             * picking a location. Layers that CloudTAK or a plugin do not make
+             * clickable are passed over. A layer that CloudTAK's OverlayManager
+             * also makes clickable stays CloudTAK's, and adding a layer again
+             * replaces its handler. An error the handler throws or rejects with
+             * is logged, and the layer keeps its claim.
+             * @param layer The ID of the map layer
+             * @param handler Called with the clicked feature and the click event
+             * @returns A function that removes this handler, if it is still the layer's
+             */
+            add: (layer: string, handler: LayerClickHandler): (() => void) => {
+                return mapStore.claimLayerClicks(layer, (feature, event) => {
+                    void (async () => handler(feature, event))().catch((err: unknown) => {
+                        console.error(`Click handler for layer '${layer}' failed`, err);
+                    });
+                });
+            }
+        };
     }
 
     /**

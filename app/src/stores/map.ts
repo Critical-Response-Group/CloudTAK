@@ -118,6 +118,15 @@ function waitForAtlasWorkerReady(worker: Worker): Promise<void> {
 
 export type TAKNotification = { type: string; name: string; body: string; url: string; created: string; }
 
+/**
+ * Handles a click on a feature of a layer that claimed its clicks
+ */
+export type LayerClickHandler = (feature: MapGeoJSONFeature, event: MapMouseEvent) => void;
+
+// A claim that returns false declines the click, which passes to the next
+// clickable feature beneath
+export type LayerClaim = (feature: MapGeoJSONFeature, event: MapMouseEvent) => boolean | void;
+
 export const useMapStore = defineStore('cloudtak', {
     state: (): {
         _map?: mapgl.Map;
@@ -125,6 +134,10 @@ export const useMapStore = defineStore('cloudtak', {
         _icons?: IconManager;
         _bottomBar?: unknown;
         _history?: unknown;
+        // Layers outside OverlayManager that claim their clicks, by layer ID
+        _layerClicks: Map<string, LayerClaim>;
+        // Pending location picks, keyed by the click listener that completes each
+        _locationPicks: Set<object>;
 
         _removeOrientationListener?: () => Promise<void>;
         _cotResync?: Promise<void>;
@@ -226,6 +239,8 @@ export const useMapStore = defineStore('cloudtak', {
             workerStarted: false,
             _destroying: undefined,
             _bottomBar: markRaw(new BottomBarManager()),
+            _layerClicks: markRaw(new Map()),
+            _locationPicks: markRaw(new Set()),
             timer: null,
             backgrounded: false,
             callsign: 'Unknown',
@@ -1883,6 +1898,20 @@ export const useMapStore = defineStore('cloudtak', {
         },
 
         /**
+         * Claim the clicks on a map layer
+         * @returns A function that removes this claim, if it is still the layer's
+         */
+        claimLayerClicks: function(layer: string, claim: LayerClaim): () => void {
+            // Wrap the claim so that each registration is distinct, even for one function
+            const entry: LayerClaim = (feature, event) => claim(feature, event);
+            this._layerClicks.set(layer, entry);
+
+            return () => {
+                if (this._layerClicks.get(layer) === entry) this._layerClicks.delete(layer);
+            };
+        },
+
+        /**
          * Route a click on the map to the CloudTAK action it triggers
          */
         onMapClick: async function(e: MapMouseEvent): Promise<void> {
@@ -1896,14 +1925,27 @@ export const useMapStore = defineStore('cloudtak', {
                 return;
             }
 
-            if (this.select.feats) this.select.feats = [];
-
             const clickMap = OverlayManager.clickableLayerMap();
+            const rendered = map.queryRenderedFeatures(e.point);
+
+            // While CloudTAK is idle, a claimed layer owns the click when its
+            // feature is the topmost one that CloudTAK or a claim acts on. Decide
+            // before anything awaits or changes state
+            if (!this.draw.editing && !this.select.feats.length && !this._locationPicks.size) {
+                for (const feat of rendered) {
+                    if (clickMap.has(feat.layer.id)) break;
+
+                    const claim = this._layerClicks.get(feat.layer.id);
+                    if (claim && claim(feat, e) !== false) return;
+                }
+            }
+
+            if (this.select.feats) this.select.feats = [];
 
             // A single feature may exist in multiple layers (text, polygon,
             // line) so dedupe the click results by ID
             const dedupe: Map<string, MapGeoJSONFeature> = new Map();
-            map.queryRenderedFeatures(e.point)
+            rendered
                 .filter((feat) => {
                     return clickMap.has(feat.layer.id);
                 })

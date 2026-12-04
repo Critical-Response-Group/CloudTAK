@@ -554,6 +554,7 @@ onBeforeUnmount(() => {
     bootComplete = true;
     removeAppLifecycleListeners?.();
     inviteChannel?.close();
+    releaseLocationPick();
     mapStore.destroy().catch((err: unknown) => {
         console.error('Map teardown failed:', err);
     });
@@ -601,14 +602,16 @@ async function toLocation() {
 }
 
 function setLocation() {
+    if (locationClickHandler.value) return;
+
     mapStore.manualLocationMode = true;
     mode.value = 'SetLocation';
     mapStore.map.getCanvas().style.cursor = 'crosshair';
 
-    locationClickHandler.value = async (e: MapMouseEvent) => {
+    const handler = async (e: MapMouseEvent) => {
+        releaseLocationPick();
         mapStore.map.getCanvas().style.cursor = '';
         mode.value = 'Default';
-        locationClickHandler.value = null;
 
         await mapStore.worker.profile.update({
             tak_loc: {
@@ -620,7 +623,19 @@ function setLocation() {
         await mapStore.refresh();
     };
 
-    mapStore.map.once('click', locationClickHandler.value);
+    locationClickHandler.value = handler;
+    mapStore._locationPicks.add(handler);
+    mapStore.map.once('click', handler);
+}
+
+// Remove the armed pick's click listener and its entry in the map store together
+function releaseLocationPick() {
+    const handler = locationClickHandler.value;
+    if (!handler) return;
+
+    locationClickHandler.value = null;
+    mapStore._locationPicks.delete(handler);
+    mapStore._map?.off('click', handler);
 }
 
 function cancelLocationSetting() {
@@ -628,10 +643,7 @@ function cancelLocationSetting() {
     mode.value = 'Default';
     mapStore.map.getCanvas().style.cursor = '';
 
-    if (locationClickHandler.value) {
-        mapStore.map.off('click', locationClickHandler.value);
-        locationClickHandler.value = null;
-    }
+    releaseLocationPick();
 }
 
 async function exitManualMode() {
@@ -639,10 +651,7 @@ async function exitManualMode() {
     mode.value = 'Default';
     mapStore.map.getCanvas().style.cursor = '';
 
-    if (locationClickHandler.value) {
-        mapStore.map.off('click', locationClickHandler.value);
-        locationClickHandler.value = null;
-    }
+    releaseLocationPick();
 
     mapStore.location = LocationState.Loading;
 
