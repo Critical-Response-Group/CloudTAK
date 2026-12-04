@@ -18,6 +18,7 @@ import { from, type Observable } from 'rxjs';
 import * as mapgl from 'maplibre-gl';
 import { std, stdurl, server } from './src/std.ts';
 import { hasPath } from './src/router.ts';
+import MenuTemplateComponent from './src/components/CloudTAK/util/MenuTemplate.vue';
 
 const FloatingGeneric = defineAsyncComponent(() => import('./src/components/CloudTAK/util/FloatingGeneric.vue'));
 
@@ -31,6 +32,14 @@ export type { HistoryPopupRenderer, HistoryPointStyler, HistoryPointStyle };
 export type { Profile };
 export type { PluginSettingList };
 export { FeatureHistorySource };
+
+/**
+ * Menu panel used by CloudTAK's core menus: a header with `name` and `subtitle` (or a `header`
+ * slot), a back button unless `back` is false or the previous page is the map (`/`), and a
+ * `buttons` slot; a body that scrolls unless `scroll` is false; and a `footer` slot. On mobile
+ * it opens as a swipeable sheet with a close button unless `standalone` is false
+ */
+export const MenuTemplate = MenuTemplateComponent;
 
 /** Time window for CoT history queries - TAK Server answers at most 24 hours */
 export type HistoryWindow = {
